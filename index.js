@@ -781,7 +781,10 @@ app.use((req, res, next) => {
   res.end = function (chunk, encoding, cb) {
     if (res.statusCode === 402) {
       const text = chunk == null ? "" : String(chunk).trim();
-      const hasBody = text !== "" && text !== "{}";
+      // [REVIEW-FIX] @x402/express can emit {"error":"Payment required"} (28 B) instead of {}; treat
+      // any 402 body lacking `accepts` as empty so the header challenge is decoded into the body.
+      let hasBody = text !== "" && text !== "{}";
+      if (hasBody) { try { const j = JSON.parse(text); if (j && typeof j === "object" && !j.accepts && !j.x402Version) hasBody = false; } catch (_) {} }
       const tok = res.getHeader("payment-required");
       if (!hasBody && tok) {
         try {
