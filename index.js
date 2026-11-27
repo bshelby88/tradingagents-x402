@@ -723,11 +723,15 @@ const requestValidators = new Map(
 );
 app.use((req, res, next) => {
   const validate = requestValidators.get(`${req.method} ${req.path}`);
-  // Bazaar/CDP discovery probes the paid route with an EMPTY body and requires
-  // 402 + challenge, not 400. Non-empty bodies (even unpaid) SHOULD still be
-  // validated so that malformed requests fail fast with a schema error.
-  const isEmpty = req.body === undefined;
-  if (!validate || (!req.headers["payment-signature"] && isEmpty)) return next();
+  // EXEC-41 (fleet doctrine, 2026-11-22 wave / rae-fleet-router f617fa0): the
+  // x402 payment gate runs BEFORE body validation — an unpaid probe meets the
+  // 402 challenge, never a 400. Validation runs only on the paid retry
+  // (payment header present), which still sits ahead of settlement, so a
+  // buyer can never be charged for a request the schema would reject.
+  const hasPaymentHeader = !!(
+    req.headers["payment-signature"] || req.headers["x-payment"]
+  );
+  if (!validate || !hasPaymentHeader) return next();
   if (validate(req.body)) return next();
   return res.status(400).json({
     ok: false,

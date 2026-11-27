@@ -32,7 +32,49 @@ module.exports = function settlementTelemetry({ service, priceMap = {}, variantO
     // x402 v2 uses PAYMENT-SIGNATURE; v1 used X-PAYMENT. Treat either as paid.
     const paid = Boolean(req.headers["x-payment"] || req.headers["payment-signature"]);
     if (!paid && req.method === "GET") return next(); // free discovery routes
+    // DELIVERY DIGEST (Staci, 2026-11-24 — claims delivery-binding P1 fix):
+    // capture the response body bytes (≤64KB) so a paid 2xx also emits a
+    // "delivery" telemetry event carrying the sha256 of the payload actually
+    // sent. Receipt metadata proved PAYMENT, never PRODUCT; the collector binds
+    // this digest to the order by tx, making a delivered order
+    // machine-distinguishable from a stranded one. Wrap is defensive: any throw
+    // falls back to the untouched original, and telemetry never alters res.
+    let bodyChunks = [];
+    let bodyBytes = 0;
+    const BODY_CAP = 65536;
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+    try {
+      res.write = function (chunk, ...rest) {
+        try {
+          if (chunk != null && bodyBytes < BODY_CAP) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : (typeof chunk === "string" ? Buffer.from(chunk) : null);
+            if (buf) { bodyChunks.push(buf); bodyBytes += buf.length; }
+          }
+        } catch { /* capture must never break the response */ }
+        return origWrite(chunk, ...rest);
+      };
+      res.end = function (chunk, ...rest) {
+        try {
+          if (chunk != null && bodyBytes < BODY_CAP) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : (typeof chunk === "string" ? Buffer.from(chunk) : null);
+            if (buf) { bodyChunks.push(buf); bodyBytes += buf.length; }
+          }
+        } catch { /* capture must never break the response */ }
+        return origEnd(chunk, ...rest);
+      };
+    } catch { /* wrap failed — telemetry falls back to event-only mode */ }
     let emitted = false;
+    function post(body) {
+      try {
+        fetch(COLLECTOR, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-collector-key": KEY },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(2000),
+        }).catch(() => {});
+      } catch { /* telemetry must never break payment */ }
+    }
     function emit(event, error_class) {
       if (emitted) return; emitted = true;
       // Decode the receipt one tick after "finish": paymentMiddleware sets the
@@ -56,14 +98,25 @@ module.exports = function settlementTelemetry({ service, priceMap = {}, variantO
           payer: payer || null,
           tx: tx || null,
         };
-        try {
-          fetch(COLLECTOR, {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-collector-key": KEY },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(2000),
-          }).catch(() => {});
-        } catch { /* telemetry must never break payment */ }
+        post(body);
+        // DELIVERY EVENT: on a paid 2xx that actually wrote a body, also emit
+        // the product proof — the sha256 of the delivered payload bytes.
+        if (event === "settled" && bodyBytes > 0) {
+          try {
+            const hash = require("crypto").createHash("sha256").update(Buffer.concat(bodyChunks)).digest("hex");
+            post({
+              service, event: "delivery",
+              route: req.path.slice(0, 100),
+              price_usd: priceMap[req.path] ?? null,
+              status: res.statusCode,
+              error_class: null,
+              latency_ms: Date.now() - start,
+              payer: payer || null,
+              tx: tx || null,
+              product_digest: "sha256:" + hash,
+            });
+          } catch { /* digest is best-effort */ }
+        }
         console.log(`[settle-tel] ${service} ${event} ${req.path} ${res.statusCode} ${body.latency_ms}ms payer=${payer || "-"} tx=${tx ? tx.slice(0, 18) + "…" : "-"}`);
       });
     }
