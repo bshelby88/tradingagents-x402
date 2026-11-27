@@ -598,6 +598,26 @@ X-Payment: &lt;x402 payment&gt;
 </html>`;
 }
 
+// Fleet law (f) / ROOT_HTML (BEAN 2026-11-22 shared pattern, path-scoped
+// 2026-11-23): the root path answers Accept: application/json with a
+// machine-readable index — the front-door handshake for agents. Browsers
+// keep the HTML landing (middleware calls next() for them).
+app.use(
+  require("./root-json-index.cjs")({
+    service: SERVICE_NAME,
+    description: `Pay ${PRICE} USDC per request on Base for a multi-agent TradingAgents consensus report (real mode; honest 503 when real analysis is unavailable — synthetic output is never sold). Not financial advice.`,
+    endpoints: [
+      { path: "/api/analyze-ticker", method: "POST", price: `$${PRICE}` },
+      { path: "/api/analyze-arbitrage", method: "POST", price: `$${PRICE}` },
+      { path: "/api/receipts/verify", method: "GET", free: true },
+      { path: "/sample", method: "GET", free: true },
+      { path: "/docs", method: "GET", free: true },
+    ],
+    payment: { network: NETWORK, asset: "USDC", payTo: PAY_TO, facilitator: FACILITATOR_URL },
+    docs: "/docs",
+    recovery: "https://settlement-collector.fly.dev/storefront/claims",
+  })
+);
 app.get("/", (req, res) => res.type("html").send(landingHtml(req)));
 const ajv = new Ajv({ allErrors: true, strict: false });
 // ---------------------------------------------------------------------------
