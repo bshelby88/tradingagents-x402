@@ -12,17 +12,17 @@ assert.match(workflow, new RegExp(`CANON=${CANON}`),
 
 const expectedEntries = [
   ['sentry-forge-x402', '5000000'],
-  ['dispute-forge-x402', '750000'],
+  ['dispute-forge-x402', '10000'],
   ['nanobanana-x402', '10000'],
   ['vault-pro-x402', '50000'],
   ['power-pack-x402', '10000'],
-  ['suprapack-x402', '30000'],
+  ['suprapack-x402', '5000'],
   ['tradingagents-x402', '50000'],
-  ['nft-alpha-x402', '20000'],
+  ['nft-alpha-x402', '5000'],
   ['lingua-x402', '1000000'],
   ['briefsnap-x402', '1000000'],
-  ['contract-eye-x402', '50000'],
-  ['royal-ruby-x402', '250000'],
+  ['contract-eye-x402', '5000'],
+  ['royal-ruby-x402', '5000'],
   ['royal-feel-x402', '2000000'],
 ];
 for (const [app, amount] of expectedEntries) {

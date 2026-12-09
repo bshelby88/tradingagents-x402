@@ -42,9 +42,32 @@ jobs:
               continue
             fi
 
-            hdr=$(curl -sS -m 15 -I -X POST "$url$endpoint" \
-              -H 'content-type: application/json' 2>/dev/null \
-              | grep -i '^payment-required:' | awk '{print $2}' | tr -d '\r')
+            # Request schemas are validated before x402 middleware, so send
+            # harmless schema-valid bodies and read headers from a real POST.
+            # A HEAD probe can hit a GET/HEAD quote twin with no PAYMENT-REQUIRED.
+            case "$app" in
+              sentry-forge-x402)
+                request_body='{"customer_name":"Synthetic Health Probe","state":"LA","contract_type":"credit_card","default_date":"2026-01-01","alleged_balance":100,"narrative":"Synthetic monitoring request","collector_letter":"Synthetic collection notice"}' ;;
+              nanobanana-x402)
+                request_body='{"prompt":"synthetic health-check image"}' ;;
+              vault-pro-x402)
+                request_body='{"goal":"Synthetic health-check project"}' ;;
+              power-pack-x402)
+                request_body='{"subject":"Synthetic health check for API monitoring","body":"This synthetic message is long enough to pass request validation and is never processed without payment."}' ;;
+              royal-ruby-x402)
+                request_body='{"query":"FCRA dispute timelines"}' ;;
+              suprapack-x402)
+                request_body='{"query":"synthetic health check"}' ;;
+              tradingagents-x402)
+                request_body='{"ticker":"NVDA"}' ;;
+              nft-alpha-x402)
+                request_body='{"collection":"azuki"}' ;;
+              *)
+                echo "::error::No safe probe payload configured for $app"
+                FAIL=1
+                continue ;;
+            esac
+            hdr=$(curl -sS -m 20 -D - -o /dev/null -X POST "$url$endpoint"               -H 'content-type: application/json' -d "$request_body" 2>/dev/null               | grep -i '^payment-required:' | awk '{print $2}' | tr -d '')
             if [ -z "$hdr" ]; then
               echo "::error::$app — no payment-required header"
               FAIL=1

@@ -34,7 +34,7 @@ fly secrets set \
   ANTHROPIC_API_KEY=... \
   CDP_API_KEY_ID=fdab6c4e-1b5c-4299-8a7c-65d31fb91a57 \
   CDP_API_KEY_SECRET=<base64-ed25519> \
-  X402_PAY_TO=0x9e6A0CE78Bb2915d0758cc6A1cE8eA77f1B71770 \
+  X402_PAY_TO=0x9b8a27e03ceba490953cda8ab1291c0e13baf72f \
   -a tradingagents-x402
 ```
 
