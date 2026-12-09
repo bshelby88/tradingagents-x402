@@ -19,15 +19,16 @@ jobs:
       - name: Health + 402 drift check (8 apps)
         run: |
           set -uo pipefail
+          # Amounts verified against live 402 challenges 2026-12-08 (CROWN). Update here when prices change.
           declare -a ENTRIES=(
-            "sentry-forge-x402   /api/dispute-pack       500000"
-            "nanobanana-x402     /api/generate-image      20000"
+            "sentry-forge-x402   /api/dispute-pack       5000000"
+            "nanobanana-x402     /api/generate-image      10000"
             "vault-pro-x402      /api/scaffold-project    50000"
             "power-pack-x402     /api/score-email         10000"
-            "royal-ruby-x402     /api/law-lookup          50000"
-            "suprapack-x402      /api/find-skill          10000"
-            "tradingagents-x402  /api/analyze-ticker    1000000"
-            "nft-alpha-x402      /api/nft-signal          100000"
+            "royal-ruby-x402     /api/law-lookup          5000"
+            "suprapack-x402      /api/find-skill          5000"
+            "tradingagents-x402  /api/analyze-ticker    50000"
+            "nft-alpha-x402      /api/nft-signal          5000"
           )
           FAIL=0
           for entry in "${ENTRIES[@]}"; do
@@ -65,8 +66,8 @@ jobs:
               FAIL=1
               continue
             fi
-            if [ "$payto" != "0x9e6A0CE78Bb2915d0758cc6A1cE8eA77f1B71770" ]; then
-              echo "::error::$app DRIFT — payTo=$payto (want 0x9e6A...71770)"
+            if [ "$payto" != "0x9b8a27e03ceba490953cda8ab1291c0e13baf72f" ]; then
+              echo "::error::$app DRIFT — payTo=$payto (want canonical 0x9b8a...f72f)"
               FAIL=1
               continue
             fi

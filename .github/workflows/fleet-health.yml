@@ -15,19 +15,20 @@ jobs:
         run: |
           set -uo pipefail
           CANON=0x9b8a27e03ceba490953cda8ab1291c0e13baf72f
+          # Amounts verified against live 402 challenges 2026-12-08 (CROWN). Update here when prices change.
           declare -a ENTRIES=(
             "sentry-forge-x402    /api/dispute-pack        5000000 $CANON"
-            "dispute-forge-x402   /api/dispute-pack        750000 $CANON"
+            "dispute-forge-x402   /api/dispute-pack        10000 $CANON"
             "nanobanana-x402      /api/generate-image        10000 $CANON"
             "vault-pro-x402       /api/scaffold-project       50000 $CANON"
             "power-pack-x402      /api/score-email            10000 $CANON"
-            "suprapack-x402       /api/find-skill             30000 $CANON"
+            "suprapack-x402       /api/find-skill             5000 $CANON"
             "tradingagents-x402   /api/analyze-ticker         50000 $CANON"
-            "nft-alpha-x402       /api/nft-signal             20000 $CANON"
+            "nft-alpha-x402       /api/nft-signal             5000 $CANON"
             "lingua-x402          /api/translate            1000000 $CANON"
             "briefsnap-x402       /api/summarize            1000000 $CANON"
-            "contract-eye-x402    /api/analyze-contract       50000 $CANON"
-            "royal-ruby-x402      /api/law-lookup            250000 $CANON"
+            "contract-eye-x402    /api/analyze-contract       5000 $CANON"
+            "royal-ruby-x402      /api/law-lookup            5000 $CANON"
             "royal-feel-x402      /api/lint-copy            2000000 $CANON"
           )
 
