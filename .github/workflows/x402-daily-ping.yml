@@ -67,7 +67,7 @@ jobs:
                 FAIL=1
                 continue ;;
             esac
-            hdr=$(curl -sS -m 20 -D - -o /dev/null -X POST "$url$endpoint"               -H 'content-type: application/json' -d "$request_body" 2>/dev/null               | grep -i '^payment-required:' | awk '{print $2}' | tr -d '')
+            hdr=$(curl -sS -m 20 -D - -o /dev/null -X POST "$url$endpoint" -H 'content-type: application/json' -d "$request_body" 2>/dev/null | grep -i '^payment-required:' | awk '{print $2}' | tr -d '\r')
             if [ -z "$hdr" ]; then
               echo "::error::$app — no payment-required header"
               FAIL=1
