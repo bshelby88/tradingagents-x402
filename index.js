@@ -4,6 +4,7 @@ const Ajv = require("ajv");
 const { toonMiddleware } = require("./toon_middleware");
 const { spawn } = require("node:child_process");
 const { paymentMiddleware } = require("@x402/express");
+const { withReadMethodGates } = require("./method-gates.cjs");
 const { createAnalyzeTickerHandler, createArbitrageHandler, forceRealEnabled } = require("./delivery-guard");
 const { x402ResourceServer, HTTPFacilitatorClient } = require("@x402/core/server");
 const { ExactEvmScheme } = require("@x402/evm/exact/server");
@@ -878,41 +879,7 @@ app.use((req, res, next) => {
 // [QUOTE-FIX] GET on a paid route must return a machine-readable 402 quote, not a
 // 404 HTML "Cannot GET" (agents and trust checkers probe resources with GET first).
 // Registered BEFORE paymentMiddleware: never settles, never emits a challenge header.
-app.get("/api/analyze-arbitrage", (_req, res) => {
-  res.status(402).json({
-    ok: false,
-    error: "This x402 resource is paid and read via POST.",
-    quote: {
-      method: "POST",
-      path: "/api/analyze-arbitrage",
-      scheme: "exact",
-      price: "$0.05",
-      asset: "USDC",
-      network: "eip155:8453",
-      payTo: "0x9b8a27e03ceba490953cda8ab1291c0e13baf72f",
-    },
-    how_to_pay: "POST JSON (schema at /.well-known/x402.json) WITHOUT payment to receive the 402 challenge (payment-required header AND body), then resend with the PAYMENT-SIGNATURE header (x402 scheme 'exact', Base eip155:8453).",
-    manifest: "/.well-known/x402",
-  });
-});
 
-app.get("/api/analyze-ticker", (_req, res) => {
-  res.status(402).json({
-    ok: false,
-    error: "This x402 resource is paid and read via POST.",
-    quote: {
-      method: "POST",
-      path: "/api/analyze-ticker",
-      scheme: "exact",
-      price: "$0.05",
-      asset: "USDC",
-      network: "eip155:8453",
-      payTo: "0x9b8a27e03ceba490953cda8ab1291c0e13baf72f",
-    },
-    how_to_pay: "POST JSON (schema at /.well-known/x402.json) WITHOUT payment to receive the 402 challenge (payment-required header AND body), then resend with the PAYMENT-SIGNATURE header (x402 scheme 'exact', Base eip155:8453).",
-    manifest: "/.well-known/x402",
-  });
-});
 
 // X-RAEN-CREDIT gate (Bean, 2026-11-16) — BEFORE paymentMiddleware. A prepaid
 // Market Intel Pack buyer ($29 via the settlement-collector storefront) redeems
@@ -952,7 +919,7 @@ app.use(async (req, res, next) => {
   }
 });
 
-app.use(paymentMiddleware(taGateRoutes, x402Server, undefined, undefined, false));
+app.use(paymentMiddleware(withReadMethodGates(taGateRoutes), x402Server, undefined, undefined, false));
 
 function runAnalyze({ ticker, date, analysts }) {
   return new Promise((resolve, reject) => {
