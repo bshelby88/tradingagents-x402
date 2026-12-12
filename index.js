@@ -219,6 +219,8 @@ function registerDiscoveryEndpoints(serverApp, routes, serviceInfo) {
 
   serverApp.get("/.well-known/x402.json", (req, res) => res.json(x402Manifest));
   serverApp.get("/.well-known/x402", (req, res) => res.json(x402Manifest));
+  // ERC-8257 agent-tool manifests (OpenSea tool registry); free routes, before paymentMiddleware.
+  require("./ai-tool-manifests.cjs").mountAiToolRoutes(serverApp, "tradingagents-x402");
   serverApp.get("/.well-known/x402/services", (req, res) => res.json({
     services: [
       {
