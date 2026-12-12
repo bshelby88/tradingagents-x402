@@ -10,6 +10,13 @@ const PAY_TO = "0x9b8a27e03ceba490953cda8ab1291c0e13baf72f";
 const USDC_CAIP19 = "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const RECIPIENT_CAIP10 = "eip155:8453:" + PAY_TO;
 
+// Tool-card artwork (1:1 icon + 16:9 featured image) served from GitHub Pages.
+const IMAGE_BASE = "https://bshelby88.github.io/raen-live-badges/ai-tool";
+function cardImages(serviceKey, slug) {
+  const base = `${IMAGE_BASE}/${serviceKey}-${slug}`;
+  return { image: `${base}-1x1.png`, featuredImage: `${base}-16x9.png` };
+}
+
 function pricing(amountAtoms) {
   return [
     {
@@ -104,7 +111,9 @@ const TOOLS = {
 function mountAiToolRoutes(app, serviceKey) {
   const tools = TOOLS[serviceKey] || [];
   for (const tool of tools) {
-    app.get(`/.well-known/ai-tool/${tool.slug}.json`, (_req, res) => res.json(tool.manifest));
+    app.get(`/.well-known/ai-tool/${tool.slug}.json`, (_req, res) =>
+      res.json({ ...tool.manifest, ...cardImages(serviceKey, tool.slug) }),
+    );
   }
   return tools.map((t) => t.slug);
 }
