@@ -146,7 +146,8 @@ function registerDiscoveryEndpoints(serverApp, routes, serviceInfo) {
       version: "1.0.0",
       contact: {
         email: serviceInfo.contact || "jadedfocus@gmail.com"
-      }
+      },
+      "x-guidance": "Pay per call in USDC on Base via x402. Call any paid endpoint without payment to receive a 402 challenge, sign a USDC EIP-3009 transferWithAuthorization for the quoted amount, then resend with the X-PAYMENT header. Prices are listed per operation in x-payment-info; the live 402 challenge is authoritative."
     },
     paths: {}
   };
