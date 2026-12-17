@@ -38,7 +38,10 @@ module.exports = function rootJsonIndex(opts) {
     ...(o.extra || {}),
   };
   return function rootJsonIndexMiddleware(req, res, next) {
-    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    // Root front door: GET/HEAD negotiate (browsers keep the HTML landing);
+    // any other method on the root is a machine probe and gets the JSON index
+    // instead of an Express 404 (dispute-forge root fix pattern, Dec 2026).
+    const isRead = req.method === "GET" || req.method === "HEAD";
     // [PATH-SCOPE FIX] BEAN 2026-11-23: the root handshake belongs to the ROOT path
     // only. Without this check, any app.use() mount shadows EVERY machine GET
     // (Accept: application/json) on EVERY route — paid-route GET twins answered
@@ -50,7 +53,7 @@ module.exports = function rootJsonIndex(opts) {
     // text/html first — they fall through to the HTML root untouched.
     const firstToken = accept.split(",")[0].trim();
     const wantsJson = /application\/json/.test(accept) && !/^text\/html/i.test(firstToken);
-    if (!wantsJson) return next();
+    if (isRead && !wantsJson) return next();
     res.set("Cache-Control", "public, max-age=60");
     res.json(index);
   };
