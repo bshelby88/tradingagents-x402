@@ -774,6 +774,14 @@ app.use((req, res, next) => {
 });
 app.use((req, res, next) => {
   if (req.method !== "POST" || req.path !== "/api/analyze-ticker") return next();
+  // EXEC-41 (402-first): an unpaid probe meets the 402 challenge, never a 400.
+  // Normalize analysts only on a paid retry (payment header present) — same rule
+  // as the schema validator above; it still runs before settlement, so a buyer
+  // is never charged for an invalid analysts list.
+  const hasPaymentHeader = !!(
+    req.headers["payment-signature"] || req.headers["x-payment"]
+  );
+  if (!hasPaymentHeader) return next();
   try {
     req.configuredRoles = normalizeAnalysts(req.body && req.body.analysts);
     return next();

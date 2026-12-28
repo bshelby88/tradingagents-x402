@@ -126,6 +126,9 @@ test("paid route returns 503 until facilitator is ready and 402 afterward", asyn
     return response.status === 402;
   }, "paid route did not begin issuing payment challenges after facilitator readiness");
 
+  // EXEC-41 (402-first): an unpaid request with an invalid analysts list meets
+  // the 402 challenge, never a 400. On a paid retry (payment header present)
+  // the analysts contract rejects it with 400 before settlement.
   for (const analysts of [
     ["market", "invalid"],
     "market,",
@@ -133,15 +136,26 @@ test("paid route returns 503 until facilitator is ready and 402 afterward", asyn
     "market,,social",
     "market, ,social",
   ]) {
-    const invalidRoles = await fetch(`http://127.0.0.1:${port}/api/analyze-ticker`, {
+    const unpaidRoles = await fetch(`http://127.0.0.1:${port}/api/analyze-ticker`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ticker: "NVDA", analysts }),
     });
-    assert.equal(invalidRoles.status, 400, JSON.stringify(analysts));
-    assert.equal(invalidRoles.headers.get("payment-required"), null);
-    assert.equal(invalidRoles.headers.get("x-payment"), null);
-    const invalidPayload = await invalidRoles.json();
+    assert.equal(unpaidRoles.status, 402, `${JSON.stringify(analysts)} unpaid must get 402`);
+    assert.ok(
+      unpaidRoles.headers.get("payment-required"),
+      `${JSON.stringify(analysts)} unpaid 402 must carry payment-required`,
+    );
+
+    const paidRoles = await fetch(`http://127.0.0.1:${port}/api/analyze-ticker`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-payment": "invalid-payment-proof" },
+      body: JSON.stringify({ ticker: "NVDA", analysts }),
+    });
+    assert.equal(paidRoles.status, 400, JSON.stringify(analysts));
+    assert.equal(paidRoles.headers.get("payment-required"), null);
+    assert.equal(paidRoles.headers.get("x-payment"), null);
+    const invalidPayload = await paidRoles.json();
     assert.equal(invalidPayload.ok, false);
     assert.equal(invalidPayload.error, "request body does not match the published schema");
     assert.ok(Array.isArray(invalidPayload.details));

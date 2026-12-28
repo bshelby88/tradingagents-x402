@@ -29,10 +29,10 @@ async function waitUntil(check, message) {
   throw new Error(message);
 }
 
-async function post(baseUrl, route, body) {
+async function post(baseUrl, route, body, extraHeaders = {}) {
   return fetch(`${baseUrl}${route}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
   });
 }
@@ -43,7 +43,11 @@ function assertNoPaymentHeaders(response, label) {
   }
 }
 
-test("published schemas reject invalid paid-route bodies before payment", async (t) => {
+// EXEC-41 (402-first, 2026-11-22 wave): the x402 gate runs BEFORE body
+// validation. An unpaid probe with an invalid body meets the 402 challenge;
+// the published schema is enforced on the paid retry (payment header present),
+// before settlement, so no buyer is ever charged for a body the schema rejects.
+test("invalid paid-route bodies meet the 402 challenge unpaid and are rejected (400) on the paid retry", async (t) => {
   const facilitator = http.createServer((req, res) => {
     if (req.url !== "/supported") return res.writeHead(404).end();
     res.setHeader("content-type", "application/json");
@@ -116,13 +120,45 @@ test("published schemas reject invalid paid-route bodies before payment", async 
     await t.test(route, async () => {
       for (const body of bodies) {
         const label = `${route} ${JSON.stringify(body)}`;
-        const response = await post(baseUrl, route, body);
-        assert.equal(response.status, 400, label);
-        assert.match(response.headers.get("content-type") || "", /^application\/json\b/, label);
-        assertNoPaymentHeaders(response, label);
-        const payload = await response.json();
+        const raw = JSON.stringify(body);
+        // undefined = no body at all (parsed as {}), {} / [] = strict JSON:
+        // these reach the payment gate. JSON primitives (null, "NVDA") are
+        // rejected by the JSON body parser before the gate.
+        const passesJsonParser = raw === undefined || raw.startsWith("{") || raw.startsWith("[");
+
+        if (!passesJsonParser) {
+          // Rejected by the JSON body parser before the payment gate:
+          // 400 "request body must contain valid JSON", same with or without
+          // a payment header, never a 402 challenge.
+          for (const extraHeaders of [{}, { "x-payment": "invalid-payment-proof" }]) {
+            const malformed = await post(baseUrl, route, body, extraHeaders);
+            assert.equal(malformed.status, 400, `${label} (non-object JSON)`);
+            assert.match(malformed.headers.get("content-type") || "", /^application\/json\b/, label);
+            assertNoPaymentHeaders(malformed, label);
+            const payload = await malformed.json();
+            assert.equal(payload.ok, false, label);
+            assert.equal(payload.error, "request body must contain valid JSON", label);
+          }
+          continue;
+        }
+
+        // Unpaid probe: 402 challenge, never a 400.
+        const unpaid = await post(baseUrl, route, body);
+        assert.equal(unpaid.status, 402, `${label} (unpaid must meet the 402 challenge)`);
+        assert.ok(
+          unpaid.headers.get("payment-required"),
+          `${label} (unpaid 402 must carry payment-required)`,
+        );
+
+        // Paid retry: schema rejects the body with 400 before settlement.
+        const paid = await post(baseUrl, route, body, { "x-payment": "invalid-payment-proof" });
+        assert.equal(paid.status, 400, `${label} (paid retry must be schema-rejected)`);
+        assert.match(paid.headers.get("content-type") || "", /^application\/json\b/, label);
+        assertNoPaymentHeaders(paid, label);
+        const payload = await paid.json();
         assert.equal(payload.ok, false, label);
-        assert.equal(typeof payload.error, "string", label);
+        assert.equal(payload.error, "request body does not match the published schema", label);
+        assert.ok(Array.isArray(payload.details) && payload.details.length > 0, label);
       }
 
       const valid = await post(baseUrl, route, { ticker: "NVDA" });
