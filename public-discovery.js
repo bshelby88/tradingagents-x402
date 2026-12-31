@@ -35,6 +35,7 @@ const CROSS_WALL_CATALOG_PRICING = "\n## More RAEN services\n\n| Service | Endpo
     ];
     if (links.sample) lines.push(`- Free sample: ${links.sample}`);
     if (config.roles && config.roles.length) lines.push(`- Configured report roles: ${config.roles.join(", ")}`);
+    if (config.longRunning) lines.push(`- Long-running paid calls: ${config.longRunning}`);
     if (config.disclaimer) lines.push(`- Note: ${config.disclaimer}`);
     res.type("text/plain").send(`${lines.join("\n")}\n` + CROSS_WALL_CATALOG_LLMS);
   });
@@ -44,13 +45,14 @@ const CROSS_WALL_CATALOG_PRICING = "\n## More RAEN services\n\n| Service | Endpo
       ? `\n- Free evaluation: [sample response](${links.sample})`
       : "";
     const disclaimer = config.disclaimer ? `\n\n${config.disclaimer}` : "";
+    const longRunning = config.longRunning ? `\n- Long-running paid calls: ${config.longRunning}` : "";
     res.type("text/markdown").send(
       `# Pricing — ${config.name}\n\n` +
         `- Price: **${config.price} USDC per request**\n` +
         "- Billing: pay per request; no account or subscription\n" +
         `- Network: ${network}\n` +
         `- Paid endpoint: \`${method} ${config.endpoint}\`\n` +
-        `- Live payment requirements: [x402 manifest](${links.manifest})${sampleLine}\n\n` +
+        `- Live payment requirements: [x402 manifest](${links.manifest})${sampleLine}${longRunning}\n\n` +
         "The live x402 payment challenge is authoritative if the configured price changes." +
         `${disclaimer}\n` + CROSS_WALL_CATALOG_PRICING
     );

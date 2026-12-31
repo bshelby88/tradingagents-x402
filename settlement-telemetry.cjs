@@ -26,7 +26,42 @@ function decodeSettlementReceipt(res) {
   return out;
 }
 
-module.exports = function settlementTelemetry({ service, priceMap = {}, variantOf = null }) {
+// Delivery evidence for async jobs: the paid POST answers 202 (accept) and the report
+// is delivered later through GET /api/jobs/:id, so the 202 body must NOT be reported as
+// the delivered product. The job runner calls this when the report is ready.
+function postDeliveryEvent({
+  service,
+  route,
+  price_usd = null,
+  tx = "",
+  payer = "",
+  product_digest = null,
+  latency_ms = 0,
+}) {
+  const body = {
+    service,
+    event: "delivery",
+    route: String(route || "").slice(0, 100),
+    price_usd,
+    status: 200,
+    error_class: null,
+    latency_ms,
+    payer: payer ? String(payer).toLowerCase() : null,
+    tx: tx || null,
+    product_digest: product_digest || null,
+  };
+  try {
+    fetch(COLLECTOR, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-collector-key": KEY },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(2000),
+    }).catch(() => {});
+  } catch { /* telemetry must never break delivery */ }
+  console.log(`[settle-tel] ${service} delivery ${body.route} 200 ${latency_ms}ms tx=${tx ? String(tx).slice(0, 18) + "…" : "-"} (async job)`);
+}
+
+function settlementTelemetry({ service, priceMap = {}, variantOf = null }) {
   return function (req, res, next) {
     const start = Date.now();
     // x402 v2 uses PAYMENT-SIGNATURE; v1 used X-PAYMENT. Treat either as paid.
@@ -101,7 +136,9 @@ module.exports = function settlementTelemetry({ service, priceMap = {}, variantO
         post(body);
         // DELIVERY EVENT: on a paid 2xx that actually wrote a body, also emit
         // the product proof — the sha256 of the delivered payload bytes.
-        if (event === "settled" && bodyBytes > 0) {
+        // A 202 is an async accept, not the product: the job runner emits the
+        // delivery event when the report is ready (postDeliveryEvent).
+        if (event === "settled" && bodyBytes > 0 && res.statusCode !== 202) {
           try {
             const hash = require("crypto").createHash("sha256").update(Buffer.concat(bodyChunks)).digest("hex");
             post({
@@ -130,3 +167,7 @@ module.exports = function settlementTelemetry({ service, priceMap = {}, variantO
     next();
   };
 };
+
+module.exports = settlementTelemetry;
+module.exports.decodeSettlementReceipt = decodeSettlementReceipt;
+module.exports.postDeliveryEvent = postDeliveryEvent;

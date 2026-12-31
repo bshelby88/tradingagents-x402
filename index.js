@@ -6,6 +6,8 @@ const { spawn } = require("node:child_process");
 const { paymentMiddleware } = require("@x402/express");
 const { withReadMethodGates } = require("./method-gates.cjs");
 const { createAnalyzeTickerHandler, createArbitrageHandler, forceRealEnabled } = require("./delivery-guard");
+const { createJobStore, publicView: jobPublicView } = require("./job-store");
+const { postDeliveryEvent } = require("./settlement-telemetry.cjs");
 const { x402ResourceServer, HTTPFacilitatorClient } = require("@x402/core/server");
 const { ExactEvmScheme } = require("@x402/evm/exact/server");
 const { declareDiscoveryExtension } = require("@x402/extensions/bazaar");
@@ -198,6 +200,30 @@ function registerDiscoveryEndpoints(serverApp, routes, serviceInfo) {
       }
     };
 
+    if (method === "post" && path === "/api/analyze-ticker") {
+      opObj.description += " PAID CALLS ARE ASYNC BY DEFAULT: the paid POST answers 202 {ok, status:'accepted', job_id, poll_url, retry_after_seconds} and the report is fetched with the free GET /api/jobs/{job_id} (poll every 30s; real runs take 2-6 minutes). Send `Prefer: wait` (or body {\"wait\": true}) for a synchronous single-request response.";
+      opObj.responses["202"] = {
+        description: "Accepted (async job): poll GET /api/jobs/{job_id} (free) for the report; jobs are retained 2 hours",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                ok: { type: "boolean" },
+                status: { type: "string", const: "accepted" },
+                job_id: { type: "string" },
+                poll_url: { type: "string" },
+                retry_after_seconds: { type: "number" },
+                ticker: { type: "string" },
+                note: { type: "string" }
+              },
+              required: ["ok", "status", "job_id", "poll_url"]
+            }
+          }
+        }
+      };
+    }
+
     if (method === "post" || method === "put" || method === "patch") {
       opObj.requestBody = {
         required: true,
@@ -260,6 +286,7 @@ require("./public-discovery").registerPublicDiscovery(app, {
   network: NETWORK,
   audience: "integrators evaluating the current x402 response shape, not buyers seeking live market research",
   roles: CONFIGURED_ROLES,
+  longRunning: "POST /api/analyze-ticker answers 202 {ok, status, job_id, poll_url} once the payment is accepted, then the report is fetched with the free GET /api/jobs/{job_id} (poll every 30s; real runs take 2-6 minutes; jobs kept 2 hours). Send `Prefer: wait` (or body {\"wait\": true}) for a synchronous single-request response.",
   disclaimer: "Synthetic demonstration only; not financial advice or a live trading signal.",
   homepage: false,
 });
@@ -417,6 +444,9 @@ const routesConfig = {
       price: PRICE,
       network: NETWORK,
       payTo: PAY_TO,
+      // 15 min instead of the 300s default: a real multi-agent run can take 2-6 min,
+      // and a synchronous (`Prefer: wait`) call must not outlive its own authorization.
+      maxTimeoutSeconds: 900,
       extra: { facilitator: FACILITATOR_URL },
     },
     serviceName: SERVICE_NAME,
@@ -441,6 +471,9 @@ const routesConfig = {
       price: PRICE,
       network: NETWORK,
       payTo: PAY_TO,
+      // 15 min instead of the 300s default: a real multi-agent run can take 2-6 min,
+      // and a synchronous (`Prefer: wait`) call must not outlive its own authorization.
+      maxTimeoutSeconds: 900,
       extra: { facilitator: FACILITATOR_URL },
     },
     serviceName: SERVICE_NAME,
@@ -610,6 +643,7 @@ app.use(
     endpoints: [
       { path: "/api/analyze-ticker", method: "POST", price: `$${PRICE}` },
       { path: "/api/analyze-arbitrage", method: "POST", price: `$${PRICE}` },
+      { path: "/api/jobs/{job_id}", method: "GET", free: true },
       { path: "/api/receipts/verify", method: "GET", free: true },
       { path: "/sample", method: "GET", free: true },
       { path: "/docs", method: "GET", free: true },
@@ -897,7 +931,29 @@ app.use((req, res, next) => {
 // fail safe to the normal x402 payment path.
 const CREDIT_AUTHORITY = process.env.CREDIT_AUTHORITY_URL || "https://settlement-collector.fly.dev";
 const CREDIT_ROUTES = ["/api/analyze-ticker"];
-const analyzeTickerHandler = createAnalyzeTickerHandler({ runAnalyze, receipts, receiptSecret: RECEIPT_SECRET });
+const jobStore = createJobStore();
+function emitLedger(fields) {
+  console.log(`[LEDGER] ${JSON.stringify({
+    ts: new Date().toISOString(),
+    app: "tradingagents-x402",
+    price_usdc: PRICE,
+    network: NETWORK,
+    pay_to: PAY_TO,
+    ...fields,
+  })}`);
+}
+const analyzeTickerHandler = createAnalyzeTickerHandler({
+  runAnalyze,
+  receipts,
+  receiptSecret: RECEIPT_SECRET,
+  jobs: jobStore,
+  ledger: emitLedger,
+  delivery: (fields) => postDeliveryEvent({
+    service: SERVICE_NAME,
+    price_usd: PRICE,
+    ...fields,
+  }),
+});
 app.use(async (req, res, next) => {
   const credit = String(req.headers["x-raen-credit"] || "").trim();
   if (req.method !== "POST" || !credit || !CREDIT_ROUTES.includes(req.path)) return next();
@@ -929,7 +985,7 @@ app.use(async (req, res, next) => {
 
 app.use(paymentMiddleware(withReadMethodGates(taGateRoutes), x402Server, undefined, undefined, false));
 
-function runAnalyze({ ticker, date, analysts }) {
+function runAnalyze({ ticker, date, analysts, signal }) {
   return new Promise((resolve, reject) => {
     const args = [ANALYZE_SCRIPT, "--ticker", ticker];
     if (date) args.push("--date", date);
@@ -940,16 +996,41 @@ function runAnalyze({ ticker, date, analysts }) {
 
     let stdout = "";
     let stderr = "";
+    let done = false;
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
 
+    const killChild = () => {
+      try { child.kill("SIGTERM"); } catch (_) {}
+      const hard = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_) {} }, 5000);
+      if (hard.unref) hard.unref();
+    };
+
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
+      killChild();
+      if (done) return;
+      done = true;
       reject(new Error(`analysis timed out after ${Math.round(ANALYSIS_TIMEOUT_MS / 1000)}s`));
     }, ANALYSIS_TIMEOUT_MS);
 
+    // Client disconnect (or job cancellation): stop the LLM spend, settle nothing.
+    const onAbort = () => {
+      clearTimeout(timer);
+      killChild();
+      if (done) return;
+      done = true;
+      reject(new Error("analysis cancelled: client disconnected"));
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
+
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      if (done) return;
+      done = true;
       if (code !== 0) {
         return reject(new Error(`analyze.py exit ${code}: ${stderr.slice(-2000)}`));
       }
@@ -973,16 +1054,11 @@ app.use((req, res, next) => {
   res.json = (body) => {
     if (res.statusCode === 200) {
       try {
-        console.log(`[LEDGER] ${JSON.stringify({
-            ts: new Date().toISOString(),
-            app: "tradingagents-x402",
-            endpoint: req.path,
-            price_usdc: PRICE,
-            network: NETWORK,
-            pay_to: PAY_TO,
-            ok: Boolean(body && body.ok),
-            latency_ms: Date.now() - t0,
-          })}`);
+        emitLedger({
+          endpoint: req.path,
+          ok: Boolean(body && body.ok),
+          latency_ms: Date.now() - t0,
+        });
       } catch (_) {}
     }
     return origJson(body);
@@ -997,6 +1073,13 @@ const { synthesizeMarketReport } = require("./blockrun-arbitrage");
 app.post("/api/analyze-arbitrage", createArbitrageHandler({ synthesizeMarketReport, receipts, receiptSecret: RECEIPT_SECRET }));
 
 const PORT = Number(process.env.PORT) || 3000;
+// Free poll surface for the async analyze job accepted with 202 on POST /api/analyze-ticker.
+app.get("/api/jobs/:id", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const job = jobStore.get(req.params.id);
+  if (!job) return res.status(404).json({ ok: false, status: "unknown", error: "unknown or expired job id" });
+  return res.json(jobPublicView(job, jobStore.ttlMs));
+});
 app.get("/api/receipts/verify", (req, res) => {
   try {
     const receipt = JSON.parse(req.query.receipt || "{}");

@@ -53,6 +53,27 @@ curl -X POST https://tradingagents-x402.fly.dev/api/analyze-ticker \
 # Current result is synthetic and degraded; no live analysis is performed.
 ```
 
+## Long-running analysis: async jobs (default)
+
+A real TradingAgents run takes 2-6 minutes, which exceeds typical agent HTTP timeouts, so a paid `POST /api/analyze-ticker` is answered **202** and the report is fetched separately:
+
+```
+POST /api/analyze-ticker   (with PAYMENT-SIGNATURE / X-PAYMENT)
+  202 {"ok":true,"status":"accepted","job_id":"<uuid>","poll_url":"/api/jobs/<uuid>","retry_after_seconds":30,...}
+
+GET /api/jobs/<uuid>       (free, no payment)
+  200 {"status":"running","job_id":...,"poll_url":...,"retry_after_seconds":30}
+  200 {"ok":true,"status":"done","receipt":{...},"ticker":...,"decision":...,"reports":{...},...}
+  200 {"ok":false,"status":"failed","delivered":false,"error":"...","job_id":...}
+  404 {"ok":false,"status":"unknown","error":"unknown or expired job id"}
+```
+
+- The payment settles when the job is accepted (202). The report is delivered through `GET /api/jobs/<job_id>`; jobs are kept in memory for 2 hours and are lost on a restart.
+- `Prefer: wait` on the POST (or `{"wait": true}` in the body) keeps the synchronous single-request response (200 report or honest 503), for clients that can hold a connection for up to 6 minutes.
+- If the client disconnects before the response ends, the analysis is cancelled and the route answers 499 so the payment is NOT settled.
+- `maxTimeoutSeconds` in the 402 challenge is 900 (15 min) instead of the 300s default, so a synchronous call cannot outlive its own authorization.
+- Delivery telemetry: the 202 accept is reported as `settled`, and the `delivery` event (with the sha256 of the report payload) is emitted when the job completes — never for the 202 body.
+
 ## Revenue ledger
 
 Every successful 200 emits `[LEDGER] {...}` to stdout. Captured by `fly logs`. Tail across all 7 x402 apps with `~/bin/x402-revenue-tail.sh`.
